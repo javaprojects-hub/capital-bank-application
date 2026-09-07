@@ -1,0 +1,305 @@
+services:
+
+  config-server:
+    image: ${CONFIG_SERVER_IMAGE}
+    container_name: capitalsbank-config-server
+
+    ports:
+      - "8888:8888"
+
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILE}
+      ENCRYPT_KEY: ${ENCRYPT_KEY}
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+  eureka-server:
+    image: ${EUREKA_SERVER_IMAGE}
+    container_name: capitalsbank-eureka-server
+
+    ports:
+      - "8761:8761"
+
+    environment:
+      SPRING_APPLICATION_NAME: eureka-server
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILE}
+      SPRING_CONFIG_IMPORT: optional:configserver:http://config-server:8888
+
+      SERVER_PORT: 8761
+
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "false"
+      EUREKA_CLIENT_FETCH_REGISTRY: "false"
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info
+
+    depends_on:
+      config-server:
+        condition: service_started
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+  db:
+    image: mysql:8.0
+    container_name: capitalsbank-mysql-db
+
+    ports:
+      - "3307:3306"
+
+    environment:
+      MYSQL_DATABASE: ${ACCOUNT_DB_NAME}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./init:/docker-entrypoint-initdb.d:ro
+
+    networks:
+      - capitalsbank-network
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+    restart: unless-stopped
+
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: capitalsbank-rabbitmq
+
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+
+    networks:
+      - capitalsbank-network
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+    restart: unless-stopped
+
+
+  account-service:
+    image: ${ACCOUNT_SERVICE_IMAGE}
+    container_name: capitalsbank-account-service
+
+    ports:
+      - "8080:8080"
+
+    environment:
+      SPRING_APPLICATION_NAME: account-service
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILE}
+
+      SPRING_CONFIG_IMPORT: configserver:http://config-server:8888
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "true"
+      EUREKA_CLIENT_FETCH_REGISTRY: "true"
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/${ACCOUNT_DB_NAME}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${JPA_DDL_AUTO}
+
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      SPRING_CLOUD_BUS_ENABLED: "true"
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,refresh,busrefresh
+
+    depends_on:
+      config-server:
+        condition: service_started
+      eureka-server:
+        condition: service_started
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+  transaction-service:
+    image: ${TRANSACTION_SERVICE_IMAGE}
+    container_name: capitalsbank-transaction-service
+
+    ports:
+      - "8082:8081"
+
+    environment:
+      SPRING_APPLICATION_NAME: transaction-service
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILE}
+
+      CONFIG_SERVER_URL: http://config-server:8888
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "true"
+      EUREKA_CLIENT_FETCH_REGISTRY: "true"
+
+
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/${TRANSACTION_DB_NAME}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${JPA_DDL_AUTO}
+
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      SPRING_CLOUD_BUS_ENABLED: "true"
+
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,refresh,busrefresh
+
+    depends_on:
+      config-server:
+        condition: service_started
+      eureka-server:
+        condition: service_started
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      account-service:
+        condition: service_started
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+  cards-service:
+    image: ${CARDS_SERVICE_IMAGE}
+    container_name: capitalsbank-cards-service
+
+    ports:
+      - "8083:8083"
+
+    environment:
+      SPRING_APPLICATION_NAME: cards-service
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILE}
+
+      SPRING_CONFIG_IMPORT: configserver:http://config-server:8888
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "true"
+      EUREKA_CLIENT_FETCH_REGISTRY: "true"
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/${CARDS_DB_NAME}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: ${DB_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${JPA_DDL_AUTO}
+
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      SPRING_CLOUD_BUS_ENABLED: "true"
+
+      ACCOUNT_SERVICE_URL: http://account-service:8080
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,refresh,busrefresh
+
+    depends_on:
+      config-server:
+        condition: service_started
+      eureka-server:
+        condition: service_started
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      account-service:
+        condition: service_started
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+  gateway-server:
+    image: ${GATEWAY_SERVER_IMAGE}
+    container_name: capitalsbank-gateway-server
+
+    ports:
+      - "9191:9191"
+
+    environment:
+      SPRING_APPLICATION_NAME: gateway-server
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILE}
+
+      SPRING_CONFIG_IMPORT: configserver:http://config-server:8888
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+      EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "true"
+      EUREKA_CLIENT_FETCH_REGISTRY: "true"
+
+      SERVER_PORT: 9191
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info
+
+    depends_on:
+      config-server:
+        condition: service_started
+      eureka-server:
+        condition: service_started
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+networks:
+  capitalsbank-network:
+    driver: bridge
+
+
+volumes:
+  mysql-data:
+  rabbitmq-data:

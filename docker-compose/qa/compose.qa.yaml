@@ -1,0 +1,26 @@
+services:
+
+  config-server:
+    ports:
+      - "9888:8888"
+
+  db:
+    ports:
+      - "4307:3306"
+
+  rabbitmq:
+    ports:
+      - "6672:5672"
+      - "25672:15672"
+
+  account-service:
+    ports:
+      - "9080:8080"
+
+  transaction-service:
+    ports:
+      - "9082:8082"
+
+  cards-service:
+    ports:
+      - "9083:8083"

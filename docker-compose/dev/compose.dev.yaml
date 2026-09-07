@@ -1,0 +1,30 @@
+services:
+
+  config-server:
+    ports:
+      - "8888:8888"
+
+  db:
+    ports:
+      - "3307:3306"
+
+  rabbitmq:
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+
+  account-service:
+    ports:
+      - "8080:8080"
+
+  transaction-service:
+    ports:
+      - "8082:8081"
+
+  cards-service:
+    ports:
+      - "8083:8083"
+
+  eureka-server:
+    ports:
+      - "8761:8761"

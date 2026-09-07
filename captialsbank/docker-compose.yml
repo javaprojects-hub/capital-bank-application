@@ -1,0 +1,209 @@
+services:
+
+  db:
+    image: mysql:8.0
+    container_name: capitalsbank-mysql-db
+
+    environment:
+      MYSQL_DATABASE: captialsbank
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
+
+    ports:
+      - "3307:3306"
+
+    volumes:
+      - capitalsbank-mysql-data:/var/lib/mysql
+      - ./init:/docker-entrypoint-initdb.d
+
+    networks:
+      - capitalsbank-network
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mysqladmin",
+          "ping",
+          "-h",
+          "localhost",
+          "-u",
+          "root",
+          "--password=${DB_PASSWORD}"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+    restart: unless-stopped
+
+
+  # RabbitMQ broker used by Spring Cloud Bus
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: capitalsbank-rabbitmq
+    hostname: rabbitmq
+
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-capitalsbank}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+
+    ports:
+      # Spring Boot applications connect through this port
+      - "5672:5672"
+
+      # RabbitMQ management dashboard
+      - "15672:15672"
+
+    volumes:
+      - capitalsbank-rabbitmq-data:/var/lib/rabbitmq
+
+    networks:
+      - capitalsbank-network
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+    restart: unless-stopped
+
+
+  account-service:
+    image: capitalsbank/account-service:1.0.0
+    container_name: capitalsbank-account-service
+
+    ports:
+      - "8080:8080"
+
+    environment:
+      SPRING_APPLICATION_NAME: account-service
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/captialsbank?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+
+      # RabbitMQ connection
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-capitalsbank}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      # Spring Cloud Bus
+      SPRING_CLOUD_BUS_ENABLED: "true"
+
+      # Config Server running in IntelliJ on Windows
+      SPRING_CONFIG_IMPORT: configserver:http://host.docker.internal:8888
+
+      # Expose actuator refresh endpoints
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,refresh,busrefresh
+
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+  transaction-service:
+    image: capitalsbank/transaction-service:s2
+    container_name: capitalsbank-transaction-service
+
+    ports:
+      - "8082:8082"
+
+    environment:
+      SPRING_APPLICATION_NAME: transaction-service
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/captials_transactions?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+
+      # RabbitMQ connection
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-capitalsbank}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      # Spring Cloud Bus
+      SPRING_CLOUD_BUS_ENABLED: "true"
+
+      # Config Server running in IntelliJ on Windows
+      SPRING_CONFIG_IMPORT: configserver:http://host.docker.internal:8888
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,refresh,busrefresh
+
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+  cards-service:
+    image: capitalsbank/cards-service:s2
+    container_name: capitalsbank-cards-service
+
+    ports:
+      - "8083:8083"
+
+    environment:
+      SPRING_APPLICATION_NAME: cards-service
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://db:3306/cards_informatiomdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+
+      # RabbitMQ connection
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-capitalsbank}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+      # Spring Cloud Bus
+      SPRING_CLOUD_BUS_ENABLED: "true"
+
+      # Config Server running in IntelliJ on Windows
+      SPRING_CONFIG_IMPORT: configserver:http://host.docker.internal:8888
+
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,refresh,busrefresh
+
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+    networks:
+      - capitalsbank-network
+
+    restart: unless-stopped
+
+
+networks:
+  capitalsbank-network:
+    driver: bridge
+    name: capitalsbank-network
+
+
+volumes:
+  capitalsbank-mysql-data:
+    name: capitalsbank-mysql-data
+
+  capitalsbank-rabbitmq-data:
+    name: capitalsbank-rabbitmq-data

@@ -1,0 +1,13 @@
+services:
+
+  account-service:
+    ports:
+      - "8080:8080"
+
+  transaction-service:
+    ports:
+      - "8082:8082"
+
+  cards-service:
+    ports:
+      - "8083:8083"

@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: account-service
+
+  profiles:
+    active: dev
+
+  config:
+    import: optional:configserver:http://localhost:8888
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://eureka-server:8761/eureka/
+    register-with-eureka: true
+    fetch-registry: true
+
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoint:
+    shutdown:
+      enabled: true
+
+  endpoints:
+    web:
+      exposure:
+        include: health,info,shutdown
+
+info:
+  app:
+    name: Account Service
+    description: Manages all account operations
+    version: 1.0.0
+
+build:
+  version: "1.0.0"
