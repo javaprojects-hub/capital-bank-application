@@ -14,4 +14,6 @@ public interface ITransactionService {
     TransactionResponse getTransactionByReferenceId(String referenceId);
     byte[] generateStatement(StatementRequest statementRequest);
     void getAllTransactionsByTypeAndAccount();
+
+    List<TransactionHistory> getTransactionHistoryByAccountNumber(String accountNumber);
 }

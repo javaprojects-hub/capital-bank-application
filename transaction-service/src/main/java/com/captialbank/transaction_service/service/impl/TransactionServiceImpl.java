@@ -641,6 +641,23 @@ public class TransactionServiceImpl implements ITransactionService {
 
     }
 
+    @Override
+    public List<TransactionHistory> getTransactionHistoryByAccountNumber(String accountNumber) {
+
+        if (!transactionRepository.existsByAccountNumber(accountNumber)) {
+            throw new AccountNotFoundException(
+                    "Account not found: " + accountNumber);
+        }
+
+       return transactionRepository.findTransactionHistoryByAccountNumber(accountNumber)
+               .stream().map(transaction ->
+                       new TransactionHistory(transaction.getAccountNumber(),
+                               String.valueOf(transaction.getTransactionType()),
+                               transaction.getAmount(),
+                               transaction.getTransactionDate(),
+                               transaction.getAmount())).toList();
+    }
+
 
     private TransferResponse toResponse(Transaction transaction) {
 

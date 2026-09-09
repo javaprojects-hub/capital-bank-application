@@ -2,6 +2,7 @@ package com.captialbank.transaction_service.repositires;
 
 import com.captialbank.transaction_service.constants.TransactionStatus;
 import com.captialbank.transaction_service.constants.TransactionType;
+import com.captialbank.transaction_service.dtos.TransactionHistory;
 import com.captialbank.transaction_service.entity.Transaction;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -63,4 +64,32 @@ public interface TransactionRepository extends JpaRepository<Transaction, Long> 
        GROUP BY t.accountNumber
        """)
     List<Object[]> getAllTransactionsByTypeAndAccount();
+
+
+    /*
+    *  Get total running balance based on account type
+    * */
+
+    @Query(
+            """
+                   SELECT t.accountNumber, t.transactionType, t.amount, t.transactionDate,
+                   SUM(
+                   CASE WHEN t.transactionType = ''DEPOSIT' THEN t.amount
+                   WHEN t.transactionType = 'WITHDRAWAL' THEN - t.amount
+                   ELSE 0
+                   END 
+                   ) OVER (PARTITION BY t.accountNumber 
+                           ORDER BY t.transactionDate
+                           ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                           ) AS balance
+                   
+                   FROM Transaction t WHERE t.accountNumber = :accountNumber
+                   ORDER BY t.transaction_date ASC;
+                    """
+    )
+    List<Transaction> findTransactionHistoryByAccountNumber(@Param("accountNumber") String accountNumber);
+
+    boolean existsByAccountNumber(String accountNumber);
+
+
 }

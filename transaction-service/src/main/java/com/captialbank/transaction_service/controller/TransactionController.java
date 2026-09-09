@@ -13,6 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @RestController
 @RequestMapping(value = "/api/v1/transactions",
          produces = MediaType.APPLICATION_JSON_VALUE)
@@ -95,6 +97,18 @@ public class TransactionController {
                 ApiResponse.failure("Transaction not found with reference id: " + referenceId),
                 HttpStatus.NOT_FOUND
         );
+    }
+
+
+
+    @GetMapping("/history/{accountNumber}")
+    public ResponseEntity<ApiResponse<List<TransactionHistory>>> getTransactionHistory(@PathVariable String accountNumber) {
+
+       List<TransactionHistory> transactionHistoryList= iTransactionService.getTransactionHistoryByAccountNumber(accountNumber);
+       return new ResponseEntity<>(
+               ApiResponse.success(transactionHistoryList, "Transaction history fetched successfully"),
+               HttpStatus.OK
+       );
     }
 
    @GetMapping("/app-info")
