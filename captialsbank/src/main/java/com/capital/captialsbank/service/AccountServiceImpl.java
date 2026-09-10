@@ -247,15 +247,24 @@ public class AccountServiceImpl implements IAccountService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<UserResponse> getAllUsers() {
 
         return userRepository.findAll()
                 .stream()
                 .map(user -> {
-                    UserResponse userResponse = UserMapper.mapsToResponse(user);
-                    if(Objects.isNull(user.getAccounts()) && user.getAccounts().isEmpty()) {
-                        throw new AccountNotFoundException("No accounts found for user: " + user.getId());
+
+                    if (Objects.isNull(user.getAccounts())
+                            || user.getAccounts().isEmpty()) {
+
+                        throw new AccountNotFoundException(
+                                "No accounts found for user: " + user.getId()
+                        );
                     }
+
+                    UserResponse userResponse =
+                            UserMapper.mapsToResponse(user);
+
                     userResponse.setAccounts(
                             user.getAccounts()
                                     .stream()

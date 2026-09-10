@@ -26,5 +26,14 @@ logging:
       capitalbank:
         gateway_server: DEBUG
 
+resilience4j:
+  circuitbreaker:
+    instances:
+      accountServiceCircuitBreaker:
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 30s
+        sliding-window-size: 10
+        permitted-number-of-calls-in-half-open-state: 3
+        register-health-indicator: true
 server:
   port: 9191

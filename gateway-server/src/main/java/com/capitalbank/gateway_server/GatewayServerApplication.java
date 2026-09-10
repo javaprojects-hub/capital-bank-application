@@ -45,7 +45,7 @@ public class GatewayServerApplication {
                                 .rewritePath(
                                         "/capital-bank/accounts/(?<segment>.*)",
                                         "/${segment}"
-                                )
+                                ).circuitBreaker(config -> config.setName("accountServiceCircuitBreaker"))
                         )
                         .uri("lb://ACCOUNT-SERVICE")
                 )
