@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -69,6 +70,7 @@ public class AccountController {
     }
 
     @PostMapping("/inactive")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<?>>  markUserAsInactive(@RequestParam String mobileNumber, @RequestBody UpdateUserStatusRequest status) {
 
         accountService.markUserAsInactive(mobileNumber, status.getStatus());
@@ -135,7 +137,8 @@ public class AccountController {
     }
 
      @PostMapping("/updateKycStatus")
-    public ResponseEntity<?> updateKycStatusByMobileNumber(@RequestParam String mobileNumber, @RequestBody KycStatusRequest kycStatusRequest) {
+     @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> updateKycStatusByMobileNumber(@RequestParam String mobileNumber, @Valid @RequestBody KycStatusRequest kycStatusRequest) {
         accountService.updateKycStatus(mobileNumber, kycStatusRequest);
         return ResponseEntity.ok(ApiResponse.success(null, "Kyc status updated successfully"));
     }
@@ -151,13 +154,13 @@ public class AccountController {
     }
 
     @PostMapping("/deposit")
-    public ResponseEntity<ApiResponse<?>> depositAmount(@RequestParam String accountNumber, @RequestBody DepositRequest amount) {
+    public ResponseEntity<ApiResponse<?>> depositAmount(@RequestParam String accountNumber, @Valid @RequestBody DepositRequest amount) {
         accountService.deposit(accountNumber, amount);
         return ResponseEntity.ok(ApiResponse.success(null, " Amount deposited successfully"));
     }
 
     @PostMapping("/withdraw")
-    public ResponseEntity<ApiResponse<?>> withdrawAmount(@RequestParam String accountNumber, @RequestBody WithdrawRequest withdrawRequest) {
+    public ResponseEntity<ApiResponse<?>> withdrawAmount(@RequestParam String accountNumber, @Valid @RequestBody WithdrawRequest withdrawRequest) {
         BigDecimal withdrawAmount = accountService.withdraw(accountNumber, withdrawRequest);
         if (withdrawAmount != null) {
             return ResponseEntity.ok(ApiResponse.success(withdrawAmount, "Amount withdrawn successfully"));
@@ -167,7 +170,7 @@ public class AccountController {
 
     @PostMapping("/check-balance")
     public ResponseEntity<ApiResponse<CheckBalanceResponse>> checkBalance(
-            @RequestBody BalanceCheckRequest request) {
+            @Valid @RequestBody BalanceCheckRequest request) {
 
       CheckBalanceResponse checkBalance = accountService.checkBalance(
                 request.getAccountNumber(),

@@ -1,25 +1,64 @@
+
+server:
+  port: 8080
+
 spring:
+  application:
+    name: account-service
+
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/captialsbank}
     username: ${SPRING_DATASOURCE_USERNAME:root}
-    password: ${SPRING_DATASOURCE_PASSWORD:Pranathi@2005}
+    password: ${SPRING_DATASOURCE_PASSWORD}
     driver-class-name: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:com.mysql.cj.jdbc.Driver}
+
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:update}
     show-sql: true
-    properties:                              # ✅ inside jpa
+    properties:
       hibernate:
         format_sql: true
-  devtools:                                  # ✅ under spring
+
+  devtools:
     restart:
       enabled: true
+
+  # Kafka Configuration
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+    # Producer Configuration
+    producer:
+      acks: all
+      retries: 3
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        delivery.timeout.ms: 120000
+        request.timeout.ms: 30000
+        enable.auto.commit: false
+        spring.json.add.type.headers: false
+        batch.size: 16384
+        linger.ms: 5
+
+    properties:
+      security.protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+      sasl.mechanism: ${KAFKA_SASL_MECHANISM:PLAIN}
+      sasl.jaas.config: ${KAFKA_SASL_JAAS_CONFIG:}
+
+outbox:
+  dispatch:
+    batch-size: ${OUTBOX_BATCH_SIZE:100}
+    fixed-delay-ms: ${OUTBOX_FIXED_DELAY_MS:1000}
 
 logging:
   level:
     root: DEBUG
-    com.capital.captialsbank: DEBUG          # ✅ match your actual package
+    com.capital.captialsbank: DEBUG
     org.springframework.web: DEBUG
     org.hibernate.SQL: DEBUG
     org.hibernate.type.descriptor.sql: TRACE

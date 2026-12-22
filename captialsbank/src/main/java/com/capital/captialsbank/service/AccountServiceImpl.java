@@ -14,8 +14,11 @@ import com.capital.captialsbank.model.Account;
 import com.capital.captialsbank.model.User;
 import com.capital.captialsbank.repository.AccountRepository;
 import com.capital.captialsbank.repository.UserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -23,16 +26,29 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+
 import java.math.BigDecimal;
 import java.security.SecureRandom;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+
+import com.capital.captialsbank.events.AccountEventCreated;
+import com.capital.captialsbank.events.MoneyDepositEvent;
+import com.capital.captialsbank.events.MoneyWithdrawalEvent;
+import com.capital.captialsbank.model.OutboxEvent;
+import com.capital.captialsbank.repository.OutboxRepository;
+import com.capital.captialsbank.model.ProcessedTransaction;
+import com.capital.captialsbank.repository.ProcessedTransactionRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
 
 @Service
 @Slf4j
@@ -42,6 +58,12 @@ public class AccountServiceImpl implements IAccountService {
     private final SecureRandom secureRandom = new SecureRandom();
     private final UserRepository userRepository;
     private final AccountRepository accountRepository;
+    private final ObjectMapper objectMapper;
+
+    private final OutboxRepository outboxRepository;
+    private final ProcessedTransactionRepository processedTransactionRepository;
+    private final PasswordEncoder passwordEncoder;
+
     private static final String ACCOUNT_NUMBER_PREFIX = "CAP2122";
     private static final int ACCOUNT_NUMBER_LENGTH = 16;
     private static final int DIGITS_LENGTH = ACCOUNT_NUMBER_LENGTH - ACCOUNT_NUMBER_PREFIX.length();
@@ -78,6 +100,34 @@ public class AccountServiceImpl implements IAccountService {
             user = userRepository.save(user);
             log.info("Successfully created account for user ID: {}, mobile: {}",
                     user.getId(), maskMobileNumber(user.getMobileNumber()));
+
+           AccountEventCreated event = new AccountEventCreated(
+
+                          UUID.randomUUID(),
+                          account.getAccountNumber(),
+                         account.getAccountType().name(),
+                         account.getCreatedAt()
+            );
+
+        OutboxEvent outboxEvent = new OutboxEvent();
+        
+        outboxEvent.setEventId(event.eventId().toString());
+        outboxEvent.setAggregateType("ACCOUNT");
+        outboxEvent.setAggregateId(account.getId().toString());
+        outboxEvent.setEventType("ACCOUNT_CREATED");
+        /* MARKED: Routing metadata is immutable and persisted for deterministic replay. */
+        outboxEvent.setTopic("account-created");
+        outboxEvent.setPartitionKey(account.getAccountNumber());
+        outboxEvent.setEventVersion(1);
+        outboxEvent.setPayload(serializeOutboxPayload(event));
+        outboxEvent.setStatus("NEW");
+        outboxEvent.setRetryCount(0);
+        outboxEvent.setCreatedAt(LocalDateTime.now());
+       
+        outboxRepository.save(outboxEvent);
+
+
+        
         } catch (DataIntegrityViolationException e) {
             log.error("Data integrity violation while creating account for mobile: {}",
                     maskMobileNumber(userRequest.getMobileNumber()), e.getMessage());
@@ -132,6 +182,10 @@ public class AccountServiceImpl implements IAccountService {
     @Override
     @Transactional
     public UserResponse updateUserDetails(UserUpdateRequest userUpdateRequest) {
+        if (userUpdateRequest == null
+                || !StringUtils.hasText(userUpdateRequest.getMobileNumber())) {
+            throw new IllegalArgumentException("User update request and mobile number are required");
+        }
 
         log.info("Starting user details update for mobile: {}", maskMobileNumber(userUpdateRequest.getMobileNumber()));
 
@@ -166,6 +220,12 @@ public class AccountServiceImpl implements IAccountService {
     @Override
     @Transactional
     public void markUserAsInactive(String mobileNumber, Status status) {
+        if (!StringUtils.hasText(mobileNumber)) {
+            throw new IllegalArgumentException("Mobile number is required");
+        }
+        if (status == null) {
+            throw new IllegalArgumentException("Status is required");
+        }
 
         User user = userRepository.findByMobileNumber(mobileNumber)
                 .orElseThrow(() -> {
@@ -284,7 +344,11 @@ public class AccountServiceImpl implements IAccountService {
         log.info("Fetching user details for account: {}",
                 maskAccountNumber(accountNumber));
 
-        Account account = accountRepository.findByAccountNumberForUpdate(accountNumber)
+        if (!StringUtils.hasText(accountNumber)) {
+            throw new IllegalArgumentException("Account number is required");
+        }
+
+        Account account = accountRepository.findByAccountNumber(accountNumber)
                 .orElseThrow(() -> {
                     log.warn("Account not found: {}",
                             maskAccountNumber(accountNumber));
@@ -308,6 +372,12 @@ public class AccountServiceImpl implements IAccountService {
     @Override
     @Transactional
     public void updateKycStatus(String mobileNumber, KycStatusRequest kycStatusRequest) {
+        if (!StringUtils.hasText(mobileNumber)) {
+            throw new IllegalArgumentException("Mobile number is required");
+        }
+        if (kycStatusRequest == null) {
+            throw new IllegalArgumentException("KYC status request is required");
+        }
 
         User user = userRepository.findByMobileNumber(mobileNumber)
                 .orElseThrow(() -> {
@@ -366,6 +436,9 @@ public class AccountServiceImpl implements IAccountService {
     @Override
     @Transactional
     public void deposit(String accountNumber,  DepositRequest depositRequest) {
+        if (!StringUtils.hasText(accountNumber) || depositRequest == null) {
+            throw new IllegalArgumentException("Account number and deposit request are required");
+        }
 
         log.info("Deposit method started for account: {}",
                 accountNumber);
@@ -404,27 +477,53 @@ public class AccountServiceImpl implements IAccountService {
             throw new IllegalArgumentException(
                     "Amount must be greater than zero");
         }
-        if (depositRequest.getTransactionId() != null
-                && depositRequest.getTransactionId()
-                .equals(account.getLastTransactionId())) {
-
-            log.warn("Duplicate transaction ID: {}",
-                    depositRequest.getTransactionId());
-
-            throw new IllegalArgumentException(
-                    "Duplicate transaction detected");
-        }
+        validateAndCheckTransactionId(
+                account,
+                depositRequest.getTransactionId(),
+                "DEPOSIT");
 
        BigDecimal oldBalance = account.getBalance();
         BigDecimal newBalance =
                 oldBalance.add(depositRequest.getAmount());
 
         account.setBalance(newBalance);
+        account.setAvailableBalance(newBalance);
 
         account.setLastTransactionId(
                 depositRequest.getTransactionId());
 
-        accountRepository.save(account);
+       Account savedAccount = accountRepository.save(account);
+
+       MoneyDepositEvent event = new MoneyDepositEvent(
+                             
+                                UUID.randomUUID(),
+                                savedAccount.getAccountNumber(),
+                                /* MARKED: Exact decimal value for financial event contract. */
+                                depositRequest.getAmount(),
+                                savedAccount.getAvailableBalance(),
+                                "Money is deposited successflly",
+                                LocalDateTime.now()
+                   );
+
+    OutboxEvent outboxEvent = new OutboxEvent();
+
+    outboxEvent.setEventId(event.eventId().toString());
+    outboxEvent.setAggregateId(event.accountNumber());
+    outboxEvent.setAggregateType("DEPOSIT");
+    outboxEvent.setTopic("money-deposited");
+    outboxEvent.setPartitionKey(savedAccount.getAccountNumber());
+    outboxEvent.setEventVersion(1);
+    outboxEvent.setPayload(serializeOutboxPayload(event));
+    outboxEvent.setEventType("Money-Deposit");
+    outboxEvent.setStatus("NEW");
+    outboxEvent.setCreatedAt(LocalDateTime.now());
+    outboxEvent.setRetryCount(0);
+
+    outboxRepository.save(outboxEvent);
+    recordProcessedTransaction(
+            accountNumber,
+            depositRequest.getTransactionId(),
+            "DEPOSIT");
 
         log.info("""
             Deposit successful.
@@ -442,6 +541,9 @@ public class AccountServiceImpl implements IAccountService {
     @Transactional
     public BigDecimal withdraw(String accountNumber,
                                WithdrawRequest withdrawRequest) {
+        if (!StringUtils.hasText(accountNumber) || withdrawRequest == null) {
+            throw new IllegalArgumentException("Account number and withdrawal request are required");
+        }
 
         log.info("Withdraw method started for account: {}",
                 accountNumber);
@@ -497,16 +599,29 @@ public class AccountServiceImpl implements IAccountService {
                     "Insufficient balance");
         }
 
-        // Idempotency check
-        if (withdrawRequest.getTransactionId() != null
-                && withdrawRequest.getTransactionId()
-                .equals(account.getLastTransactionId())) {
+        validateAndCheckTransactionId(
+                account,
+                withdrawRequest.getTransactionId(),
+                "WITHDRAWAL");
 
-            log.warn("Duplicate transaction ID: {}",
-                    withdrawRequest.getTransactionId());
+        LocalDate today = LocalDate.now();
+        if (account.getWithdrawalDate() == null
+                || !today.equals(account.getWithdrawalDate())) {
+            account.setWithdrawalDate(today);
+            account.setDailyWithdrawnAmount(BigDecimal.ZERO);
+        }
 
+        BigDecimal dailyWithdrawnAmount =
+                account.getDailyWithdrawnAmount() == null
+                        ? BigDecimal.ZERO
+                        : account.getDailyWithdrawnAmount();
+        BigDecimal newDailyAmount =
+                dailyWithdrawnAmount.add(withdrawRequest.getWithdrawAmount());
+
+        if (account.getDailyWithdrawalLimit() != null
+                && newDailyAmount.compareTo(account.getDailyWithdrawalLimit()) > 0) {
             throw new IllegalArgumentException(
-                    "Duplicate transaction detected");
+                    "Daily withdrawal limit exceeded");
         }
 
         BigDecimal oldBalance = account.getBalance();
@@ -516,11 +631,40 @@ public class AccountServiceImpl implements IAccountService {
                         withdrawRequest.getWithdrawAmount());
 
         account.setBalance(newBalance);
+        account.setAvailableBalance(newBalance);
+        account.setDailyWithdrawnAmount(newDailyAmount);
 
         account.setLastTransactionId(
                 withdrawRequest.getTransactionId());
 
-        accountRepository.save(account);
+        Account savedAccount = accountRepository.save(account);
+        recordProcessedTransaction(
+                accountNumber,
+                withdrawRequest.getTransactionId(),
+                "WITHDRAWAL");
+
+        /* MARKED: Withdrawal is written to the same database transaction as the balance change. */
+        MoneyWithdrawalEvent event = new MoneyWithdrawalEvent(
+                UUID.randomUUID(),
+                savedAccount.getAccountNumber(),
+                withdrawRequest.getWithdrawAmount(),
+                savedAccount.getAvailableBalance(),
+                "Money is withdrawn successfully",
+                LocalDateTime.now());
+
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setEventId(event.eventId().toString());
+        outboxEvent.setAggregateId(savedAccount.getAccountNumber());
+        outboxEvent.setAggregateType("WITHDRAWAL");
+        outboxEvent.setTopic("money-withdrawn");
+        outboxEvent.setPartitionKey(savedAccount.getAccountNumber());
+        outboxEvent.setEventVersion(1);
+        outboxEvent.setPayload(serializeOutboxPayload(event));
+        outboxEvent.setEventType("Money-Withdrawal");
+        outboxEvent.setStatus("NEW");
+        outboxEvent.setRetryCount(0);
+        outboxEvent.setCreatedAt(LocalDateTime.now());
+        outboxRepository.save(outboxEvent);
 
         log.info("""
             Withdraw successful.
@@ -542,6 +686,11 @@ public class AccountServiceImpl implements IAccountService {
 
     @Override
     public CheckBalanceResponse checkBalance(String accountNumber, String password) {
+        if (!StringUtils.hasText(accountNumber)
+                || !StringUtils.hasText(password)) {
+            throw new IllegalArgumentException(
+                    "Account number and password are required");
+        }
 
        Account account = accountRepository.findByAccountNumber(accountNumber)
                 .orElseThrow( () -> {
@@ -567,6 +716,13 @@ public class AccountServiceImpl implements IAccountService {
 
     @Override
     public List<UserResponse> findAllUsers(int page, int pageSize) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page cannot be negative");
+        }
+        if (pageSize < 1 || pageSize > 100) {
+            throw new IllegalArgumentException(
+                    "Page size must be between 1 and 100");
+        }
 
        Pageable pageable = PageRequest.of(page, pageSize);
        List<User> user = userRepository.findAll(pageable).getContent();
@@ -589,7 +745,7 @@ public class AccountServiceImpl implements IAccountService {
                     );
                 });
 
-        if (!Objects.equals(user.getPassword(), password)) {
+        if (!passwordEncoder.matches(password, user.getPassword())) {
             log.warn("Invalid password for userId: {}", userId);
             throw new IllegalArgumentException("Invalid password");
         }
@@ -639,6 +795,39 @@ public class AccountServiceImpl implements IAccountService {
         if (user.getRole() == null) {
             user.setRole(Role.USER);
         }
+
+        if (StringUtils.hasText(user.getPassword())) {
+            user.setPassword(passwordEncoder.encode(user.getPassword()));
+        }
+    }
+
+    private void validateAndCheckTransactionId(
+            Account account,
+            String transactionId,
+            String operation) {
+        if (!StringUtils.hasText(transactionId)) {
+            return;
+        }
+        if (processedTransactionRepository.existsByTransactionId(transactionId)
+                || transactionId.equals(account.getLastTransactionId())) {
+            log.warn("Duplicate {} transaction ID: {}", operation, transactionId);
+            throw new IllegalArgumentException("Duplicate transaction detected");
+        }
+    }
+
+    private void recordProcessedTransaction(
+            String accountNumber,
+            String transactionId,
+            String operation) {
+        if (!StringUtils.hasText(transactionId)) {
+            return;
+        }
+        ProcessedTransaction transaction = new ProcessedTransaction();
+        transaction.setTransactionId(transactionId);
+        transaction.setAccountNumber(accountNumber);
+        transaction.setOperation(operation);
+        transaction.setProcessedAt(LocalDateTime.now());
+        processedTransactionRepository.save(transaction);
     }
 
     private String maskMobileNumber(String mobileNumber) {
@@ -709,5 +898,15 @@ public class AccountServiceImpl implements IAccountService {
             return "****";
         }
         return accountNumber.substring(0, 4) + "****" + accountNumber.substring(accountNumber.length() - 4);
+    }
+
+    private String serializeOutboxPayload(Object payload) {
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (Exception ex) {
+            throw new IllegalStateException(
+                    "Failed to serialize outbox event payload",
+                    ex);
+        }
     }
 }

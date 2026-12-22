@@ -8,6 +8,7 @@ import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -50,6 +51,9 @@ public class Account {
 
     private BigDecimal dailyWithdrawalLimit;
     private BigDecimal minimumBalance;
+
+    private LocalDate withdrawalDate;
+    private BigDecimal dailyWithdrawnAmount = BigDecimal.ZERO;
 
     @Column(unique = true)
     private String lastTransactionId;

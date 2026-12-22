@@ -39,6 +39,7 @@ public class UserRequest {
     private KycStatus kycStatus;
 
     @Enumerated(EnumType.STRING)
+    @NotNull(message = "Account type is required")
     private AccountType accountType;
 
 }
