@@ -28,6 +28,7 @@ public class OutboxDispatcher {
     /* MARKED: Scheduled relay claims, publishes, acknowledges, and retries outbox rows. */
     @Scheduled(fixedDelayString = "${outbox.dispatch.fixed-delay-ms:1000}")
     public void dispatch() {
+        
         List<OutboxMessage> events = claimService.claimBatch(batchSize);
         if (events.isEmpty()) {
             return;
